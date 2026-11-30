@@ -13,6 +13,9 @@ from slowapi.util import get_remote_address
 import secrets
 from repositories.user_repository import UserRepository
 
+COOKIE_NAME   = os.getenv("REFRESH_COOKIE_NAME", "refresh_token")
+COOKIE_SECURE = os.getenv("COOKIE_SECURE", "false").lower() == "true"
+
 models.Base.metadata.create_all(bind=engine)
 
 app = FastAPI()
@@ -74,10 +77,10 @@ def login(request: Request, data: LoginRequest, response: Response, db: Session 
     db.commit()
 
     response.set_cookie(
-        key="refresh_token",
+        key=COOKIE_NAME,
         value=refresh_token,
         httponly=True,
-        secure=False,   # True na produkcji z HTTPS
+        secure=COOKIE_SECURE,   # True na produkcji z HTTPS
         samesite="strict",
         max_age=7 * 24 * 60 * 60
     )
@@ -92,7 +95,7 @@ def login(request: Request, data: LoginRequest, response: Response, db: Session 
 
 @app.post("/auth/refresh")
 def refresh(request: Request, response: Response, db: Session = Depends(get_db)):
-    token = request.cookies.get("refresh_token")
+    token = request.cookies.get(COOKIE_NAME)
     if not token:
         raise HTTPException(status_code=401, detail="Brak refresh tokenu")
 
@@ -102,13 +105,13 @@ def refresh(request: Request, response: Response, db: Session = Depends(get_db))
         # token nie istnieje – mógł już być użyty (reuse attack)
         # nie znamy family więc nie możemy jej unieważnić,
         # ale możemy wyczyścić cookie żeby wymusić ponowne logowanie
-        response.delete_cookie("refresh_token")
+        response.delete_cookie(COOKIE_NAME)
         raise HTTPException(status_code=401, detail="Wykryto podejrzaną aktywność")
 
     if token_record.expires_at < datetime.utcnow():
         db.query(models.RefreshToken).filter_by(id=token_record.id).delete(synchronize_session=False)
         db.commit()
-        response.delete_cookie("refresh_token")
+        response.delete_cookie(COOKIE_NAME)
         raise HTTPException(status_code=401, detail="Sesja wygasła")
 
     # znamy family – rotacja z zachowaniem family
@@ -126,10 +129,10 @@ def refresh(request: Request, response: Response, db: Session = Depends(get_db))
     db.commit()
 
     response.set_cookie(
-        key="refresh_token",
+        key=COOKIE_NAME,
         value=new_refresh_token,
         httponly=True,
-        secure=False,
+        secure=COOKIE_SECURE,
         samesite="strict",
         max_age=7 * 24 * 60 * 60
     )
@@ -142,12 +145,12 @@ def refresh(request: Request, response: Response, db: Session = Depends(get_db))
 
 @app.post("/auth/logout")
 def logout(request: Request, db: Session = Depends(get_db)):
-    token = request.cookies.get("refresh_token")
+    token = request.cookies.get(COOKIE_NAME)
     if token:
         db.query(models.RefreshToken).filter_by(token=token).delete(synchronize_session=False)
         db.commit()
     response = Response()
-    response.delete_cookie("refresh_token")
+    response.delete_cookie(COOKIE_NAME)
     return response
 
 @app.post("/auth/verify")
