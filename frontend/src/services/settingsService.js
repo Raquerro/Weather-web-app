@@ -1,6 +1,6 @@
 import { authFetch } from "./authService";
 
-const AUTH_URL = process.env.REACT_APP_AUTH_URL;
+const AUTH_URL = process.env.REACT_APP_AUTH_URL || "";
 
 export const updateProfile = async (userId, data) => {
   const res = await authFetch(`/users/${userId}/profile`, {
