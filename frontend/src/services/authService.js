@@ -1,5 +1,5 @@
-const AUTH_URL = process.env.REACT_APP_AUTH_URL;
-const API_URL  = process.env.REACT_APP_API_URL;
+const AUTH_URL = process.env.REACT_APP_AUTH_URL || "";
+const API_URL  = process.env.REACT_APP_API_URL  || "";
 
 let inMemoryToken = null;
 
