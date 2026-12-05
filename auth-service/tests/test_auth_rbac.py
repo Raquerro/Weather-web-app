@@ -1,4 +1,3 @@
-# auth-service/tests/test_auth_rbac.py
 import uuid
 from fastapi.testclient import TestClient
 from jose import jwt
@@ -6,7 +5,7 @@ from main import app, limiter
 import models
 from database import SessionLocal
 
-limiter.enabled = False      # limity 3/5 na minutę przeszkadzałyby w testach
+limiter.enabled = False     
 PW = "Haslo12345"
 
 def make_user(role=None):
@@ -48,9 +47,11 @@ def test_refresh_cookie_is_httponly():
 def test_refresh_rotation_invalidates_old_token():
     c, *_ = make_user()
     old = c.cookies.get("refresh_token")
-    assert c.post("/auth/refresh").status_code == 200
-    c.cookies.set("refresh_token", old)
-    assert c.post("/auth/refresh").status_code == 401
+    assert c.post("/auth/refresh").status_code == 200      
+
+    attacker = TestClient(app)                             
+    attacker.cookies.set("refresh_token", old)
+    assert attacker.post("/auth/refresh").status_code == 401
 
 def test_user_cannot_list_users():
     c, _, token, _ = make_user()
