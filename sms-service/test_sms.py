@@ -11,5 +11,5 @@ provider = SMSApiProvider(
 )
 
 # wpisz swój numer
-result = provider.send("PHONE_NUMBER", "Test z Weather App działa!")
+result = provider.send("<PHONE_NUMBER>", "Test z Weather App działa!")
 print("Wysłano!" if result else "Błąd!")
