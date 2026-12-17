@@ -1,0 +1,43 @@
+name: WIF smoke test
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Środowisko GitHub"
+        type: choice
+        options: [staging, production]
+        required: true
+
+permissions:
+  contents: read
+  id-token: write          # pozwala jobowi poprosić GitHub o token OIDC
+
+jobs:
+  whoami:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.target }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.DEPLOY_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v3
+
+      - name: Kto jestem
+        run: gcloud auth list --filter=status:ACTIVE --format="value(account)"
+
+      - name: Własna usługa (powinno się udać) i cudza (powinno zostać odrzucone)
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          if [ "$TARGET" = "production" ]; then OWN=auth-service; OTHER=auth-service-stg
+          else OWN=auth-service-stg; OTHER=auth-service; fi
+          gcloud run services describe "$OWN" --region=europe-west1 --format="value(status.url)"
+          if gcloud run services describe "$OTHER" --region=europe-west1 >/dev/null 2>&1; then
+            echo "BŁĄD: dostęp do cudzej usługi nie powinien być możliwy"; exit 1
+          else
+            echo "OK: dostęp do cudzej usługi odrzucony"
+          fi
