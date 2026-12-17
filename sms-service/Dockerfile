@@ -10,5 +10,6 @@ RUN apt-get update && apt-get upgrade -y \
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Aktualizacja setuptools i jego zależności vendored
-RUN pip install --no-cache-dir --upgrade setuptools==84.2.1COPY . .
+RUN pip install --no-cache-dir --upgrade setuptools==84.2.1
+COPY . .
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8002"]
