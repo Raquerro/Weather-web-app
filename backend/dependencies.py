@@ -1,6 +1,6 @@
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPBearer
-from jose import jwt, JWTError
+import jwt
 import os
 
 SECRET_KEY = os.getenv("SECRET_KEY")
@@ -21,7 +21,7 @@ def get_current_user(token = Depends(security)):
             "email":   payload["email"],
             "role":    payload.get("role", "user")
         }
-    except JWTError:
+    except jwt.InvalidTokenError:
         raise HTTPException(status_code=401, detail="Nieprawidłowy token")
 
 def require_role(required_role: str):

@@ -2,7 +2,7 @@ from fastapi import FastAPI, HTTPException, Depends, Response, Request, Header
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPBearer
 from sqlalchemy.orm import Session
-from jose import jwt, JWTError
+import jwt
 from datetime import datetime
 import os
 import models, auth
@@ -158,7 +158,7 @@ def verify(payload: dict):
     try:
         data = auth.decode_token(payload["token"])
         return {"valid": True, "user_id": data["sub"], "email": data["email"], "role": data["role"]}
-    except JWTError:
+    except jwt.InvalidTokenError:
         raise HTTPException(status_code=401, detail="Nieprawidłowy token")
 
 
@@ -170,7 +170,7 @@ def get_current_user(token = Depends(security)):
             "email":   payload["email"],
             "role":    payload.get("role", "user")
         }
-    except JWTError:
+    except jwt.InvalidTokenError:
         raise HTTPException(status_code=401, detail="Nieprawidłowy token")
 
 @app.get("/users")

@@ -2,6 +2,10 @@ from sqlalchemy import create_engine
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
 import os, time
+from dotenv import load_dotenv
+from pathlib import Path    
+
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 def create_engine_with_retry(url: str, retries: int = 10, delay: int = 3):
     for attempt in range(retries):
