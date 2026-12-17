@@ -4,6 +4,7 @@ from datetime import datetime
 import models
 import logging
 import auth
+import os
 
 # konfiguracja loggera – zapisuje do pliku i konsoli
 LOG_DIR = os.getenv("LOG_DIR", "logs")
