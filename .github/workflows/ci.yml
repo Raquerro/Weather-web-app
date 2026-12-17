@@ -81,7 +81,6 @@ jobs:
       - name: npm audit (critical)
         working-directory: frontend
         run: npm audit --omit=dev --audit-level=critical
-        continue-on-error: true
 
   image-scan:
     runs-on: ubuntu-latest
