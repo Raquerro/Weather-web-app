@@ -6,14 +6,18 @@ import logging
 import auth
 
 # konfiguracja loggera – zapisuje do pliku i konsoli
+LOG_DIR = os.getenv("LOG_DIR", "logs")
+os.makedirs(LOG_DIR, exist_ok=True)
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     handlers=[
-        logging.StreamHandler(),                        # konsola (widoczne w docker logs)
-        logging.FileHandler("/app/logs/audit.log"),     # plik
+        logging.StreamHandler(),
+        logging.FileHandler(os.path.join(LOG_DIR, "audit.log")),
     ]
 )
+
 audit = logging.getLogger("audit")
 
 ROLE_HIERARCHY = {"user": 1, "premium": 2, "admin": 3}
