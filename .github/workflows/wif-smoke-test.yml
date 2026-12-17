@@ -10,7 +10,7 @@ on:
 
 permissions:
   contents: read
-  id-token: write          # pozwala jobowi poprosić GitHub o token OIDC
+  id-token: write
 
 jobs:
   whoami:
@@ -21,10 +21,13 @@ jobs:
 
       - uses: google-github-actions/auth@v3
         with:
+          project_id: ${{ vars.GCP_PROJECT }}
           workload_identity_provider: ${{ vars.WIF_PROVIDER }}
           service_account: ${{ vars.DEPLOY_SA }}
 
       - uses: google-github-actions/setup-gcloud@v3
+        with:
+          project_id: ${{ vars.GCP_PROJECT }}
 
       - name: Kto jestem
         run: gcloud auth list --filter=status:ACTIVE --format="value(account)"
@@ -35,9 +38,13 @@ jobs:
         run: |
           if [ "$TARGET" = "production" ]; then OWN=auth-service; OTHER=auth-service-stg
           else OWN=auth-service-stg; OTHER=auth-service; fi
+
           gcloud run services describe "$OWN" --region=europe-west1 --format="value(status.url)"
-          if gcloud run services describe "$OTHER" --region=europe-west1 >/dev/null 2>&1; then
+
+          if OUT=$(gcloud run services describe "$OTHER" --region=europe-west1 2>&1); then
             echo "BŁĄD: dostęp do cudzej usługi nie powinien być możliwy"; exit 1
+          elif echo "$OUT" | grep -qiE "permission|denied|forbidden"; then
+            echo "OK: dostęp do cudzej usługi odrzucony (brak uprawnień)"
           else
-            echo "OK: dostęp do cudzej usługi odrzucony"
+            echo "Niespodziewany błąd, to nie jest odmowa uprawnień:"; echo "$OUT"; exit 1
           fi
