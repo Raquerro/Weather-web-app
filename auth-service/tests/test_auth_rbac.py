@@ -1,6 +1,6 @@
 import uuid
 from fastapi.testclient import TestClient
-from jose import jwt
+import jwt
 from main import app, limiter
 import models
 from database import SessionLocal
@@ -19,7 +19,7 @@ def make_user(role=None):
     r = c.post("/auth/login", json={"email": email, "password": PW})
     assert r.status_code == 200
     token = r.json()["access_token"]
-    return c, email, token, int(jwt.get_unverified_claims(token)["sub"])
+    return c, email, token, int(jwt.decode(token, options={"verify_signature": False})["sub"])
 
 def auth(token): return {"Authorization": f"Bearer {token}"}
 

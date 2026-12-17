@@ -1,7 +1,7 @@
 import os, time
 import pytest
 from fastapi.testclient import TestClient
-from jose import jwt
+import jwt
 from main import app
 
 client = TestClient(app)
