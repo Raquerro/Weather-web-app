@@ -1,0 +1,147 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "auth-service/**"
+      - "backend/**"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false        # trwającego wdrożenia nie przerywamy
+
+permissions:
+  contents: read
+
+env:
+  REGION: europe-west1
+
+jobs:
+  staging:
+    runs-on: ubuntu-latest
+    environment: staging
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PROJECT: ${{ vars.GCP_PROJECT }}
+    outputs:
+      auth_image: ${{ steps.push.outputs.auth_image }}
+      backend_image: ${{ steps.push.outputs.backend_image }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Walidacja konfiguracji środowiska
+        env:
+          SA: ${{ vars.DEPLOY_SA }}
+          WIF: ${{ vars.WIF_PROVIDER }}
+        run: |
+          for v in SA WIF PROJECT; do
+            [ -n "${!v}" ] || { echo "Brak wymaganej zmiennej: $v"; exit 1; }
+          done
+          echo "REG=$REGION-docker.pkg.dev/$PROJECT/weather" >> "$GITHUB_ENV"
+
+      - uses: google-github-actions/auth@v3
+        with:
+          project_id: ${{ vars.GCP_PROJECT }}
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.DEPLOY_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v3
+        with:
+          project_id: ${{ vars.GCP_PROJECT }}
+
+      - name: Docker do Artifact Registry
+        run: gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
+
+      - name: Budowanie obrazów (raz, tag = SHA commita)
+        run: |
+          docker build -t "$REG/auth-service:$GITHUB_SHA" ./auth-service
+          docker build -t "$REG/backend:$GITHUB_SHA" ./backend
+
+      - name: Skan Trivy przed wypchnięciem
+        run: |
+          for s in auth-service backend; do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+              aquasec/trivy:latest image --severity HIGH,CRITICAL --ignore-unfixed \
+              --exit-code 1 "$REG/$s:$GITHUB_SHA"
+          done
+
+      - name: Wypchnięcie obrazów
+        id: push
+        run: |
+          for s in auth-service backend; do docker push "$REG/$s:$GITHUB_SHA"; done
+          echo "auth_image=$(docker inspect --format='{{index .RepoDigests 0}}' "$REG/auth-service:$GITHUB_SHA")" >> "$GITHUB_OUTPUT"
+          echo "backend_image=$(docker inspect --format='{{index .RepoDigests 0}}' "$REG/backend:$GITHUB_SHA")" >> "$GITHUB_OUTPUT"
+
+      - name: Wdrożenie na staging
+        env:
+          AUTH_IMAGE: ${{ steps.push.outputs.auth_image }}
+          BACKEND_IMAGE: ${{ steps.push.outputs.backend_image }}
+        run: |
+          gcloud run deploy auth-service-stg --image "$AUTH_IMAGE" --region "$REGION" --quiet
+          gcloud run deploy backend-stg --image "$BACKEND_IMAGE" --region "$REGION" --quiet
+          gcloud run services update-traffic auth-service-stg --to-latest --region "$REGION" --quiet
+          gcloud run services update-traffic backend-stg --to-latest --region "$REGION" --quiet
+
+      - name: Test dymny stagingu
+        run: |
+          B=$(gcloud run services describe backend-stg --region "$REGION" --format="value(status.url)")
+          A=$(gcloud run services describe auth-service-stg --region "$REGION" --format="value(status.url)")
+          curl -fsS --retry 5 --retry-delay 5 --retry-all-errors "$B/health"
+          curl -fsS --retry 5 --retry-delay 5 --retry-all-errors -o /dev/null "$A/docs"
+
+  production:
+    needs: staging
+    runs-on: ubuntu-latest
+    environment: production           # wymaga akceptacji recenzenta i gałęzi main
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PROJECT: ${{ vars.GCP_PROJECT }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Walidacja konfiguracji środowiska
+        env:
+          SA: ${{ vars.DEPLOY_SA }}
+          WIF: ${{ vars.WIF_PROVIDER }}
+        run: |
+          for v in SA WIF PROJECT; do
+            [ -n "${!v}" ] || { echo "Brak wymaganej zmiennej: $v"; exit 1; }
+          done
+
+      - uses: google-github-actions/auth@v3
+        with:
+          project_id: ${{ vars.GCP_PROJECT }}
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.DEPLOY_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v3
+        with:
+          project_id: ${{ vars.GCP_PROJECT }}
+
+      - name: Wdrożenie tych samych obrazów na produkcję
+        env:
+          AUTH_IMAGE: ${{ needs.staging.outputs.auth_image }}
+          BACKEND_IMAGE: ${{ needs.staging.outputs.backend_image }}
+        run: |
+          gcloud run deploy auth-service --image "$AUTH_IMAGE" --region "$REGION" --quiet
+          gcloud run deploy backend --image "$BACKEND_IMAGE" --region "$REGION" --quiet
+          gcloud run services update-traffic auth-service --to-latest --region "$REGION" --quiet
+          gcloud run services update-traffic backend --to-latest --region "$REGION" --quiet
+
+      - name: Test dymny produkcji
+        run: |
+          B=$(gcloud run services describe backend --region "$REGION" --format="value(status.url)")
+          A=$(gcloud run services describe auth-service --region "$REGION" --format="value(status.url)")
+          curl -fsS --retry 5 --retry-delay 5 --retry-all-errors "$B/health"
+          curl -fsS --retry 5 --retry-delay 5 --retry-all-errors -o /dev/null "$A/docs"
