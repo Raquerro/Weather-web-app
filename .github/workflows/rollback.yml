@@ -1,0 +1,75 @@
+name: Rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Środowisko do wycofania"
+        type: choice
+        options: [staging, production]
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.target }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TARGET: ${{ inputs.target }}
+      REGION: europe-west1
+      PROJECT: ${{ vars.GCP_PROJECT }}
+    steps:
+      - name: Start pomiaru czasu
+        run: echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Walidacja konfiguracji środowiska
+        env:
+          SA: ${{ vars.DEPLOY_SA }}
+          WIF: ${{ vars.WIF_PROVIDER }}
+        run: |
+          for v in SA WIF PROJECT; do
+            [ -n "${!v}" ] || { echo "Brak wymaganej zmiennej: $v"; exit 1; }
+          done
+
+      - uses: google-github-actions/auth@v3
+        with:
+          project_id: ${{ vars.GCP_PROJECT }}
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.DEPLOY_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v3
+        with:
+          project_id: ${{ vars.GCP_PROJECT }}
+
+      - name: Wycofanie do poprzedniej rewizji
+        run: |
+          if [ "$TARGET" = "production" ]; then SUFFIX=""; else SUFFIX="-stg"; fi
+          for BASE in auth-service backend; do
+            SVC="${BASE}${SUFFIX}"
+            SERVING=$(gcloud run services describe "$SVC" --region "$REGION" --format="value(status.traffic[0].revisionName)")
+            PREV=$(gcloud run services describe "$SVC" --region "$REGION" --format="value(metadata.labels.prev_rev)")
+            [ -n "$PREV" ] || { echo "$SVC: brak zapisanej poprzedniej rewizji"; exit 1; }
+            [ "$PREV" != "$SERVING" ] || { echo "$SVC: już działa poprzednia rewizja ($SERVING)"; exit 1; }
+            echo "$SVC: $SERVING  ->  $PREV"
+            gcloud run services update-traffic "$SVC" --to-revisions "$PREV=100" --region "$REGION" --quiet
+          done
+
+      - name: Test dymny po wycofaniu
+        run: |
+          if [ "$TARGET" = "production" ]; then SUFFIX=""; else SUFFIX="-stg"; fi
+          B=$(gcloud run services describe "backend${SUFFIX}" --region "$REGION" --format="value(status.url)")
+          A=$(gcloud run services describe "auth-service${SUFFIX}" --region "$REGION" --format="value(status.url)")
+          curl -fsS --retry 5 --retry-delay 3 --retry-all-errors "$B/health"
+          curl -fsS --retry 5 --retry-delay 3 --retry-all-errors -o /dev/null "$A/docs"
+
+      - name: Czas wycofania
+        run: echo "Czas wycofania $TARGET (od startu joba do zielonego testu dymnego) – $(( $(date +%s) - T0 )) s"
