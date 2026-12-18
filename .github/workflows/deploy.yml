@@ -84,10 +84,12 @@ jobs:
           AUTH_IMAGE: ${{ steps.push.outputs.auth_image }}
           BACKEND_IMAGE: ${{ steps.push.outputs.backend_image }}
         run: |
-          gcloud run deploy auth-service-stg --image "$AUTH_IMAGE" --region "$REGION" --quiet
-          gcloud run deploy backend-stg --image "$BACKEND_IMAGE" --region "$REGION" --quiet
-          gcloud run services update-traffic auth-service-stg --to-latest --region "$REGION" --quiet
-          gcloud run services update-traffic backend-stg --to-latest --region "$REGION" --quiet
+          for pair in "auth-service-stg:$AUTH_IMAGE" "backend-stg:$BACKEND_IMAGE"; do
+            SVC="${pair%%:*}"; IMG="${pair#*:}"
+            PREV=$(gcloud run services describe "$SVC" --region "$REGION" --format="value(status.traffic[0].revisionName)")
+            gcloud run deploy "$SVC" --image "$IMG" --region "$REGION" --update-labels="prev_rev=$PREV" --quiet
+            gcloud run services update-traffic "$SVC" --to-latest --region "$REGION" --quiet
+          done
 
       - name: Test dymny stagingu
         run: |
@@ -134,10 +136,12 @@ jobs:
           AUTH_IMAGE: ${{ needs.staging.outputs.auth_image }}
           BACKEND_IMAGE: ${{ needs.staging.outputs.backend_image }}
         run: |
-          gcloud run deploy auth-service --image "$AUTH_IMAGE" --region "$REGION" --quiet
-          gcloud run deploy backend --image "$BACKEND_IMAGE" --region "$REGION" --quiet
-          gcloud run services update-traffic auth-service --to-latest --region "$REGION" --quiet
-          gcloud run services update-traffic backend --to-latest --region "$REGION" --quiet
+          for pair in "auth-service:$AUTH_IMAGE" "backend:$BACKEND_IMAGE"; do
+            SVC="${pair%%:*}"; IMG="${pair#*:}"
+            PREV=$(gcloud run services describe "$SVC" --region "$REGION" --format="value(status.traffic[0].revisionName)")
+            gcloud run deploy "$SVC" --image "$IMG" --region "$REGION" --update-labels="prev_rev=$PREV" --quiet
+            gcloud run services update-traffic "$SVC" --to-latest --region "$REGION" --quiet
+          done
 
       - name: Test dymny produkcji
         run: |
