@@ -1,0 +1,168 @@
+name: Frontend
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "frontend/**"
+      - ".github/workflows/frontend.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: frontend-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  FIREBASE_TOOLS: latest        # po pierwszym zielonym przebiegu przypnij konkretną wersję
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build (adresy względne)
+        working-directory: frontend
+        env:
+          INLINE_RUNTIME_CHUNK: "false"
+          REACT_APP_API_URL: ""
+          REACT_APP_AUTH_URL: ""
+        run: |
+          npm ci
+          npm run build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: frontend-build
+          path: frontend/build
+          if-no-files-found: error
+          retention-days: 7
+
+  staging:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: staging
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PROJECT: ${{ vars.GCP_PROJECT }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: frontend-build
+          path: frontend/build
+
+      - name: Walidacja konfiguracji środowiska
+        env:
+          SA: ${{ vars.DEPLOY_SA }}
+          WIF: ${{ vars.WIF_PROVIDER }}
+        run: |
+          for v in SA WIF PROJECT; do
+            [ -n "${!v}" ] || { echo "Brak wymaganej zmiennej: $v"; exit 1; }
+          done
+
+      - uses: google-github-actions/auth@v3
+        with:
+          project_id: ${{ vars.GCP_PROJECT }}
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.DEPLOY_SA }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Routing stagingu (rewrites na usługi -stg)
+        working-directory: frontend
+        run: |
+          sed -E \
+            -e 's/"serviceId"[[:space:]]*:[[:space:]]*"auth-service"/"serviceId": "auth-service-stg"/' \
+            -e 's/"serviceId"[[:space:]]*:[[:space:]]*"backend"/"serviceId": "backend-stg"/' \
+            firebase.json > firebase.staging.json
+          mv firebase.staging.json firebase.json
+          jq -e '[.hosting.rewrites[] | select(.run) | .run.serviceId] | (length > 0 and all(endswith("-stg")))' firebase.json \
+            || { echo "Routing stagingu nie wskazuje wyłącznie usług -stg"; exit 1; }
+
+      - name: Wdrożenie na kanał staging
+        id: deploy
+        working-directory: frontend
+        run: |
+          npx --yes firebase-tools@"$FIREBASE_TOOLS" --version
+          npx --yes firebase-tools@"$FIREBASE_TOOLS" hosting:channel:deploy staging \
+            --project "$PROJECT" --expires 30d --non-interactive --json > out.json
+          URL=$(jq -r '.result | to_entries[0].value.url' out.json)
+          [ -n "$URL" ] && [ "$URL" != "null" ] || { echo "Brak adresu kanału w odpowiedzi"; cat out.json; exit 1; }
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          echo "Kanał staging: $URL"
+
+      - name: Test dymny stagingu (strona i routing do backendu)
+        env:
+          URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          curl -fsS --retry 5 --retry-delay 5 --retry-all-errors -o /dev/null "$URL/"
+          CODE=$(curl -s -o /dev/null -w "%{http_code}" "$URL/weather?lat=52.23&lon=21.01")
+          [ "$CODE" = "401" ] || [ "$CODE" = "403" ] || { echo "Rewrite do backendu nie działa (kod $CODE)"; exit 1; }
+
+  production:
+    needs: [build, staging]
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PROJECT: ${{ vars.GCP_PROJECT }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: frontend-build
+          path: frontend/build
+
+      - name: Walidacja konfiguracji środowiska
+        env:
+          SA: ${{ vars.DEPLOY_SA }}
+          WIF: ${{ vars.WIF_PROVIDER }}
+        run: |
+          for v in SA WIF PROJECT; do
+            [ -n "${!v}" ] || { echo "Brak wymaganej zmiennej: $v"; exit 1; }
+          done
+
+      - uses: google-github-actions/auth@v3
+        with:
+          project_id: ${{ vars.GCP_PROJECT }}
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.DEPLOY_SA }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Kontrola routingu produkcji (bez usług -stg)
+        working-directory: frontend
+        run: |
+          jq -e '[.hosting.rewrites[] | select(.run) | .run.serviceId] | (length > 0 and all(endswith("-stg") | not))' firebase.json \
+            || { echo "Produkcja nie może wskazywać usług -stg"; exit 1; }
+
+      - name: Wdrożenie na produkcję (kanał live)
+        working-directory: frontend
+        run: |
+          npx --yes firebase-tools@"$FIREBASE_TOOLS" deploy --only hosting \
+            --project "$PROJECT" --non-interactive --message "build $GITHUB_SHA"
+
+      - name: Test dymny produkcji
+        run: |
+          curl -fsS --retry 5 --retry-delay 5 --retry-all-errors -o /dev/null "https://$PROJECT.web.app/"
