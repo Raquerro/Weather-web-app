@@ -39,7 +39,7 @@ export default function LoginPage({ login }) {
   return (
     <div style={styles.pageContainer}>
       <div style={styles.card}>
-        <h2 style={styles.title}>Logowanie</h2>
+        <h2 style={styles.title}>TU JUŻ NIE MA LOGOWANIA BO TO ZMIENIŁEM!!! HAHAHAHAHAHAHAHAHAHAHA</h2>
 
         {sessionMessage && <p style={styles.warning}>{sessionMessage}</p>}
         {error && <p style={styles.error}>{error}</p>}
