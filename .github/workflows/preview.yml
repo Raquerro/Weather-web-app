@@ -1,0 +1,127 @@
+name: Preview (development)
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+    paths:
+      - "frontend/**"
+      - ".github/workflows/preview.yml"
+
+concurrency:
+  group: preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  FIREBASE_TOOLS: 16.0.1
+
+jobs:
+  deploy-preview:
+    if: github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    environment:
+      name: development
+      url: ${{ steps.deploy.outputs.url }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PROJECT: ${{ vars.GCP_PROJECT }}
+      CHANNEL: pr-${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build (adresy względne)
+        working-directory: frontend
+        env:
+          INLINE_RUNTIME_CHUNK: "false"
+          REACT_APP_API_URL: ""
+          REACT_APP_AUTH_URL: ""
+        run: |
+          npm ci
+          npm run build
+
+      - name: Walidacja konfiguracji środowiska
+        env:
+          SA: ${{ vars.DEPLOY_SA }}
+          WIF: ${{ vars.WIF_PROVIDER }}
+        run: |
+          for v in SA WIF PROJECT; do
+            [ -n "${!v}" ] || { echo "Brak wymaganej zmiennej: $v"; exit 1; }
+          done
+
+      - uses: google-github-actions/auth@v3
+        with:
+          project_id: ${{ vars.GCP_PROJECT }}
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.DEPLOY_SA }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Routing podglądu (backend stagingu)
+        working-directory: frontend
+        run: |
+          sed -E \
+            -e 's/"serviceId"[[:space:]]*:[[:space:]]*"auth-service"/"serviceId": "auth-service-stg"/' \
+            -e 's/"serviceId"[[:space:]]*:[[:space:]]*"backend"/"serviceId": "backend-stg"/' \
+            firebase.json > firebase.preview.json
+          mv firebase.preview.json firebase.json
+          jq -e '[.hosting.rewrites[] | select(.run) | .run.serviceId] | (length > 0 and all(endswith("-stg")))' firebase.json \
+            || { echo "Podgląd musi wskazywać wyłącznie usługi -stg"; exit 1; }
+
+      - name: Wdrożenie kanału podglądu
+        id: deploy
+        working-directory: frontend
+        run: |
+          npx --yes firebase-tools@"$FIREBASE_TOOLS" hosting:channel:deploy "$CHANNEL" \
+            --project "$PROJECT" --expires 7d --non-interactive --json > out.json
+          URL=$(jq -r '.result | to_entries[0].value.url' out.json)
+          [ -n "$URL" ] && [ "$URL" != "null" ] || { echo "Brak adresu kanału w odpowiedzi"; cat out.json; exit 1; }
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+
+      - name: Test dymny podglądu
+        env:
+          URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          curl -fsS --retry 5 --retry-delay 5 --retry-all-errors -o /dev/null "$URL/"
+          CODE=$(curl -s -o /dev/null -w "%{http_code}" "$URL/weather?lat=52.23&lon=21.01")
+          [ "$CODE" = "401" ] || [ "$CODE" = "403" ] || { echo "Rewrite do backendu nie działa (kod $CODE)"; exit 1; }
+
+  cleanup:
+    if: github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    environment: development
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PROJECT: ${{ vars.GCP_PROJECT }}
+      CHANNEL: pr-${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: google-github-actions/auth@v3
+        with:
+          project_id: ${{ vars.GCP_PROJECT }}
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.DEPLOY_SA }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Usunięcie kanału podglądu
+        working-directory: frontend
+        run: |
+          npx --yes firebase-tools@"$FIREBASE_TOOLS" hosting:channel:delete "$CHANNEL" \
+            --project "$PROJECT" --force --non-interactive || echo "Kanał już nie istnieje"

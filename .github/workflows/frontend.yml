@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 env:
-  FIREBASE_TOOLS: latest        # po pierwszym zielonym przebiegu przypnij konkretną wersję
+  FIREBASE_TOOLS: 16.0.1
 
 jobs:
   build:
