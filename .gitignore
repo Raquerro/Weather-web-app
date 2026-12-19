@@ -183,3 +183,5 @@ cython_debug/
 
 *.pyc
 node_modules/
+
+gha-creds-*.json
