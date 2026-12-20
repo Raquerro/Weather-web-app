@@ -101,9 +101,26 @@ jobs:
             aquasec/trivy:latest image --severity HIGH,CRITICAL --ignore-unfixed \
             --exit-code 1 ${{ matrix.service }}:ci
 
+  secret-scan:
+    name: Skanowanie sekretów i PII (Gitleaks)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Pobranie repozytorium z pełną historią
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Uruchomienie Gitleaks z konfiguracją .gitleaks.toml
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
+
   ci-ok:                     
     if: always()
-    needs: [test-python, frontend, audit, image-scan]
+    needs: [test-python, frontend, audit, image-scan, secret-scan]
     runs-on: ubuntu-latest
     steps:
       - run: |
