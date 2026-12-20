@@ -10,15 +10,10 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 def create_engine_with_retry(url, retries=10, delay=3):
     for attempt in range(retries):
         try:
-            print("DATABASE_URL:", os.getenv("DATABASE_URL", "").split("@")[-1])
-            print("DATABASE.PY:", __file__)
-            print("CURRENT DIRECTORY:", os.getcwd())
-            engine = create_engine(url, pool_pre_ping=True)
-            print("DB host:", engine.url.host)
-            print("DB port:", engine.url.port)
-            print("DB name:", engine.url.database)
-            print("DATABASE.PY:", __file__)
+            connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
+            engine = create_engine(url, pool_pre_ping=True, connect_args=connect_args)
             engine.connect().close()
+            print("Połączono z bazą danych")
             return engine
         except Exception as e:
             print(f"Próba {attempt + 1}/{retries}: {type(e).__name__}: {e}")
