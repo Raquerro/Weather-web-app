@@ -4,7 +4,7 @@ from fastapi import HTTPException
 ROLE_CONFIG = {
     "user": {
         "daily":        "temperature_2m_max,temperature_2m_min,weathercode",
-        "forecast_days": 3,
+        "forecast_days": 4,
         "premium":       False,
     },
     "premium": {
