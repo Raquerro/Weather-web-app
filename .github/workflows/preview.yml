@@ -5,6 +5,8 @@ on:
     types: [opened, synchronize, reopened, closed]
     paths:
       - "frontend/**"
+      - "backend/**"
+      - "auth-service/**"
       - ".github/workflows/preview.yml"
 
 concurrency:
@@ -15,12 +17,16 @@ permissions:
   contents: read
 
 env:
+  REGION: europe-west1
   FIREBASE_TOOLS: 16.0.1
 
 jobs:
   deploy-preview:
     if: github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
+    concurrency:
+      group: preview-slots              # przydział slotów w kolejce, bez wyścigów
+      cancel-in-progress: false
     environment:
       name: development
       url: ${{ steps.deploy.outputs.url }}
@@ -29,26 +35,12 @@ jobs:
       id-token: write
     env:
       PROJECT: ${{ vars.GCP_PROJECT }}
+      PR: ${{ github.event.pull_request.number }}
       CHANNEL: pr-${{ github.event.pull_request.number }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 20
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: Build (adresy względne)
-        working-directory: frontend
-        env:
-          INLINE_RUNTIME_CHUNK: "false"
-          REACT_APP_API_URL: ""
-          REACT_APP_AUTH_URL: ""
-        run: |
-          npm ci
-          npm run build
 
       - name: Walidacja konfiguracji środowiska
         env:
@@ -65,20 +57,78 @@ jobs:
           workload_identity_provider: ${{ vars.WIF_PROVIDER }}
           service_account: ${{ vars.DEPLOY_SA }}
 
+      - uses: google-github-actions/setup-gcloud@v3
+        with:
+          project_id: ${{ vars.GCP_PROJECT }}
+
+      - name: Przydział slotu
+        run: |
+          SLOT=""
+          for i in 1 2 3; do
+            CUR=$(gcloud run services describe "backend-pr-$i" --region "$REGION" --format="value(metadata.labels.pr)")
+            if [ "$CUR" = "$PR" ]; then SLOT=$i; break; fi
+          done
+          if [ -z "$SLOT" ]; then
+            for i in 1 2 3; do
+              CUR=$(gcloud run services describe "backend-pr-$i" --region "$REGION" --format="value(metadata.labels.pr)")
+              if [ -z "$CUR" ] || [ "$CUR" = "free" ]; then SLOT=$i; break; fi
+            done
+          fi
+          [ -n "$SLOT" ] || { echo "Brak wolnego slotu (3 aktywne podglądy). Zamknij któryś z PR-ów."; exit 1; }
+          echo "SLOT=$SLOT" >> "$GITHUB_ENV"
+          echo "Przydzielono slot $SLOT dla PR #$PR"
+
+      - name: Budowanie i wypchnięcie obrazów podglądu
+        run: |
+          REG="$REGION-docker.pkg.dev/$PROJECT/weather-preview"
+          gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
+          docker build -t "$REG/auth-service:pr-$PR-$GITHUB_SHA" ./auth-service
+          docker build -t "$REG/backend:pr-$PR-$GITHUB_SHA" ./backend
+          docker push "$REG/auth-service:pr-$PR-$GITHUB_SHA"
+          docker push "$REG/backend:pr-$PR-$GITHUB_SHA"
+          echo "AUTH_IMG=$(docker inspect --format='{{index .RepoDigests 0}}' "$REG/auth-service:pr-$PR-$GITHUB_SHA")" >> "$GITHUB_ENV"
+          echo "BACK_IMG=$(docker inspect --format='{{index .RepoDigests 0}}' "$REG/backend:pr-$PR-$GITHUB_SHA")" >> "$GITHUB_ENV"
+
+      - name: Wdrożenie backendu do slotu
+        run: |
+          for pair in "auth-service-pr-$SLOT:$AUTH_IMG" "backend-pr-$SLOT:$BACK_IMG"; do
+            SVC="${pair%%:*}"; IMG="${pair#*:}"
+            gcloud run deploy "$SVC" --image "$IMG" --region "$REGION" --update-labels "pr=$PR" --quiet
+          done
+          B=$(gcloud run services describe "backend-pr-$SLOT" --region "$REGION" --format="value(status.url)")
+          curl -fsS --retry 5 --retry-delay 5 --retry-all-errors "$B/health"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build frontendu (adresy względne)
+        working-directory: frontend
+        env:
+          INLINE_RUNTIME_CHUNK: "false"
+          REACT_APP_API_URL: ""
+          REACT_APP_AUTH_URL: ""
+        run: |
+          npm ci
+          npm run build
+
       - uses: actions/setup-node@v7
         with:
           node-version: 22
 
-      - name: Routing podglądu (backend stagingu)
+      - name: Routing podglądu (usługi przydzielonego slotu)
         working-directory: frontend
         run: |
           sed -E \
-            -e 's/"serviceId"[[:space:]]*:[[:space:]]*"auth-service"/"serviceId": "auth-service-stg"/' \
-            -e 's/"serviceId"[[:space:]]*:[[:space:]]*"backend"/"serviceId": "backend-stg"/' \
+            -e "s/\"serviceId\"[[:space:]]*:[[:space:]]*\"auth-service\"/\"serviceId\": \"auth-service-pr-$SLOT\"/" \
+            -e "s/\"serviceId\"[[:space:]]*:[[:space:]]*\"backend\"/\"serviceId\": \"backend-pr-$SLOT\"/" \
             firebase.json > firebase.preview.json
           mv firebase.preview.json firebase.json
-          jq -e '[.hosting.rewrites[] | select(.run) | .run.serviceId] | (length > 0 and all(endswith("-stg")))' firebase.json \
-            || { echo "Podgląd musi wskazywać wyłącznie usługi -stg"; exit 1; }
+          jq -e --arg a "auth-service-pr-$SLOT" --arg b "backend-pr-$SLOT" \
+            '[.hosting.rewrites[] | select(.run) | .run.serviceId] | (length > 0 and all(. == $a or . == $b))' firebase.json \
+            || { echo "Podgląd musi wskazywać wyłącznie usługi własnego slotu"; exit 1; }
 
       - name: Wdrożenie kanału podglądu
         id: deploy
@@ -90,13 +140,20 @@ jobs:
           [ -n "$URL" ] && [ "$URL" != "null" ] || { echo "Brak adresu kanału w odpowiedzi"; cat out.json; exit 1; }
           echo "url=$URL" >> "$GITHUB_OUTPUT"
 
-      - name: Test dymny podglądu
+      - name: Test end-to-end podglądu (rejestracja, logowanie, pogoda)
         env:
           URL: ${{ steps.deploy.outputs.url }}
         run: |
           curl -fsS --retry 5 --retry-delay 5 --retry-all-errors -o /dev/null "$URL/"
-          CODE=$(curl -s -o /dev/null -w "%{http_code}" "$URL/weather?lat=52.23&lon=21.01")
-          [ "$CODE" = "401" ] || [ "$CODE" = "403" ] || { echo "Rewrite do backendu nie działa (kod $CODE)"; exit 1; }
+          E="ci-$PR-$(date +%s)@example.com"
+          curl -fsS -X POST "$URL/auth/register" -H "Content-Type: application/json" \
+            -d "{\"email\":\"$E\",\"password\":\"Haslo12345\"}" -o /dev/null
+          TOKEN=$(curl -fsS -X POST "$URL/auth/login" -H "Content-Type: application/json" \
+            -d "{\"email\":\"$E\",\"password\":\"Haslo12345\"}" | jq -r .access_token)
+          [ -n "$TOKEN" ] && [ "$TOKEN" != "null" ] || { echo "Logowanie nie zwróciło tokenu"; exit 1; }
+          CODE=$(curl -s -o /dev/null -w "%{http_code}" --retry 3 --retry-delay 3 \
+            "$URL/weather?lat=52.23&lon=21.01" -H "Authorization: Bearer $TOKEN")
+          [ "$CODE" = "200" ] || { echo "Pogoda w podglądzie zwróciła kod $CODE"; exit 1; }
 
   cleanup:
     if: github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository
@@ -107,6 +164,7 @@ jobs:
       id-token: write
     env:
       PROJECT: ${{ vars.GCP_PROJECT }}
+      PR: ${{ github.event.pull_request.number }}
       CHANNEL: pr-${{ github.event.pull_request.number }}
     steps:
       - uses: actions/checkout@v7
@@ -117,11 +175,34 @@ jobs:
           project_id: ${{ vars.GCP_PROJECT }}
           workload_identity_provider: ${{ vars.WIF_PROVIDER }}
           service_account: ${{ vars.DEPLOY_SA }}
+      - uses: google-github-actions/setup-gcloud@v3
+        with:
+          project_id: ${{ vars.GCP_PROJECT }}
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+
+      - name: Zwolnienie slotu i wyczyszczenie danych
+        run: |
+          for i in 1 2 3; do
+            CUR=$(gcloud run services describe "backend-pr-$i" --region "$REGION" --format="value(metadata.labels.pr)")
+            if [ "$CUR" = "$PR" ]; then
+              for SVC in "auth-service-pr-$i" "backend-pr-$i"; do
+                gcloud run services update "$SVC" --region "$REGION" \
+                  --update-labels pr=free --update-env-vars "RESET_AT=$(date +%s)" --quiet
+              done
+              echo "Zwolniono slot $i"
+            fi
+          done
+
       - name: Usunięcie kanału podglądu
         working-directory: frontend
         run: |
-          npx --yes firebase-tools@"$FIREBASE_TOOLS" hosting:channel:delete "$CHANNEL" \
-            --project "$PROJECT" --force --non-interactive || echo "Kanał już nie istnieje"
+          if ! OUT=$(npx --yes firebase-tools@"$FIREBASE_TOOLS" hosting:channel:delete "$CHANNEL" \
+                --project "$PROJECT" --force --non-interactive 2>&1); then
+            if echo "$OUT" | grep -qiE "not found|does not exist|404"; then
+              echo "Kanał już nie istnieje"
+            else
+              echo "$OUT"; exit 1
+            fi
+          fi
