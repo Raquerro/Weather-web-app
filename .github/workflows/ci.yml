@@ -36,8 +36,8 @@ jobs:
       run:
         working-directory: ${{ matrix.service }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
           cache: pip
@@ -51,8 +51,8 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 20
           cache: npm
@@ -69,8 +69,8 @@ jobs:
   audit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
       - run: pip install pip-audit
@@ -79,7 +79,7 @@ jobs:
           for s in auth-service backend sms-service; do
             pip-audit -r "$s/requirements.txt" || exit 1
           done
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 20
       - name: npm audit (critical)
@@ -93,12 +93,12 @@ jobs:
       matrix:
         service: [auth-service, backend, sms-service]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: docker build -t ${{ matrix.service }}:ci ./${{ matrix.service }}
       - name: Trivy
         run: |
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
-            aquasec/trivy:latest image --severity HIGH,CRITICAL --ignore-unfixed \
+            aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 image --severity HIGH,CRITICAL --ignore-unfixed \
             --exit-code 1 ${{ matrix.service }}:ci
 
   secret-scan:
@@ -109,7 +109,7 @@ jobs:
       pull-requests: read
     steps:
       - name: Pobranie repozytorium z pełną historią
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Uruchomienie Gitleaks z konfiguracją .gitleaks.toml

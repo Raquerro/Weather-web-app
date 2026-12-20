@@ -22,7 +22,7 @@ env:
 
 jobs:
   deploy-preview:
-    if: github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
     concurrency:
       group: preview-slots              # przydział slotów w kolejce, bez wyścigów
@@ -156,7 +156,7 @@ jobs:
           [ "$CODE" = "200" ] || { echo "Pogoda w podglądzie zwróciła kod $CODE"; exit 1; }
 
   cleanup:
-    if: github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
     environment: development
     permissions:
