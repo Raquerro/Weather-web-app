@@ -185,3 +185,4 @@ cython_debug/
 node_modules/
 
 gha-creds-*.json
+*.db

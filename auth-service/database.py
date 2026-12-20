@@ -10,6 +10,7 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 def create_engine_with_retry(url: str, retries: int = 10, delay: int = 3):
     for attempt in range(retries):
         try:
+            connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
             engine = create_engine(url, pool_pre_ping=True)
             engine.connect().close()  # testuje połączenie
             print("Połączono z bazą danych")
