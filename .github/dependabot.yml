@@ -10,6 +10,8 @@ updates:
     directory: /auth-service
     schedule: { interval: weekly }
     open-pull-requests-limit: 3
+    ignore:
+      - dependency-name: "bcrypt"
     groups:
       python-deps: { patterns: ["*"], update-types: [minor, patch] }
 
@@ -24,6 +26,9 @@ updates:
     directory: /frontend
     schedule: { interval: weekly }
     open-pull-requests-limit: 3
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
       npm-deps: { patterns: ["*"], update-types: [minor, patch] }
 
