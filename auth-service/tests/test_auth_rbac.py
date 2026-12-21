@@ -4,6 +4,7 @@ import jwt
 from main import app, limiter
 import models
 from database import SessionLocal
+import os
 
 limiter.enabled = False     
 PW = "Haslo12345"
