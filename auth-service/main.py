@@ -15,10 +15,16 @@ from repositories.user_repository import UserRepository
 
 COOKIE_NAME   = os.getenv("REFRESH_COOKIE_NAME", "refresh_token")
 COOKIE_SECURE = os.getenv("COOKIE_SECURE", "false").lower() == "true"
+DOCS_ON = os.getenv("ENABLE_DOCS", "true").lower() == "true"
+INTERNAL_ENABLED = os.getenv("ENABLE_INTERNAL", "true").lower() == "true"
 
 models.Base.metadata.create_all(bind=engine)
 
-app = FastAPI()
+app = FastAPI(
+    docs_url="/docs" if DOCS_ON else None,
+    redoc_url="/redoc" if DOCS_ON else None,
+    openapi_url="/openapi.json" if DOCS_ON else None,
+)
 
 app.add_middleware(
     CORSMiddleware,
@@ -240,6 +246,9 @@ def get_sms_targets(
     x_service_token: str = Header(None),
     db: Session = Depends(get_db)
 ):
+    if not INTERNAL_ENABLED:
+        raise HTTPException(status_code=404, detail="Not Found")
+
     if not INTERNAL_SERVICE_TOKEN or x_service_token != INTERNAL_SERVICE_TOKEN:
         raise HTTPException(status_code=403, detail="Nieprawidłowy token serwisu")
 
@@ -253,3 +262,7 @@ def get_sms_targets(
         {"user_id": u.id, "email": u.email, "phone": u.phone}
         for u in users
     ]
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}

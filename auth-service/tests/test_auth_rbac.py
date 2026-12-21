@@ -76,3 +76,10 @@ def test_admin_cannot_change_own_role():
 def test_internal_endpoint_requires_service_token():
     c = TestClient(app)
     assert c.get("/internal/users/sms-targets").status_code == 403
+
+def test_internal_disabled_returns_404(monkeypatch):
+    import main as m
+    monkeypatch.setattr(m, "INTERNAL_ENABLED", False)
+    path = "/internal/users/sms-targets"
+    r = TestClient(m.app).get(path, headers={"X-Service-Token": os.environ["INTERNAL_SERVICE_TOKEN"]})
+    assert r.status_code == 404
