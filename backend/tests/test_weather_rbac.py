@@ -45,3 +45,10 @@ def test_invalid_coordinates_rejected():
 
 def test_internal_endpoint_requires_service_token():
     assert client.get("/internal/notifications/active").status_code == 403
+
+def test_internal_disabled_returns_404(monkeypatch):
+    import main as m
+    monkeypatch.setattr(m, "INTERNAL_ENABLED", False)
+    path = "/internal/notifications/active"
+    r = TestClient(m.app).get(path, headers={"X-Service-Token": os.environ["INTERNAL_SERVICE_TOKEN"]})
+    assert r.status_code == 404

@@ -69,7 +69,7 @@ jobs:
           B=$(gcloud run services describe "backend${SUFFIX}" --region "$REGION" --format="value(status.url)")
           A=$(gcloud run services describe "auth-service${SUFFIX}" --region "$REGION" --format="value(status.url)")
           curl -fsS --retry 5 --retry-delay 3 --retry-all-errors "$B/health"
-          curl -fsS --retry 5 --retry-delay 3 --retry-all-errors -o /dev/null "$A/docs"
+          curl -fsS --retry 5 --retry-delay 3 --retry-all-errors -o /dev/null "$A/health"
 
       - name: Czas wycofania
         run: echo "Czas wycofania $TARGET (od startu joba do zielonego testu dymnego) – $(( $(date +%s) - T0 )) s"

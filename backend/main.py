@@ -11,8 +11,14 @@ from repositories.notification_repository import NotificationRepository
 from sqlalchemy.orm import Session
 import httpx
 
+DOCS_ON = os.getenv("ENABLE_DOCS", "true").lower() == "true"
+INTERNAL_ENABLED = os.getenv("ENABLE_INTERNAL", "true").lower() == "true"
 
-app = FastAPI()
+app = FastAPI(
+    docs_url="/docs" if DOCS_ON else None,
+    redoc_url="/redoc" if DOCS_ON else None,
+    openapi_url="/openapi.json" if DOCS_ON else None,
+)
 security = HTTPBearer()
 
 app.add_middleware(
@@ -83,6 +89,9 @@ def get_active_notifications(
     x_service_token: str = Header(None),
     db: Session = Depends(get_db)
 ):
+    if not INTERNAL_ENABLED:
+        raise HTTPException(status_code=404, detail="Not Found")
+        
     token = os.getenv("INTERNAL_SERVICE_TOKEN")
     if not token or x_service_token != token:
         raise HTTPException(status_code=403, detail="Nieprawidłowy token serwisu")
