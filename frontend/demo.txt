@@ -1,0 +1,2 @@
+tel = "+48 500 000 000"
+api_key = "k8Jd93LsPqz71VbNx0TwRhYe42MfUaGc"
