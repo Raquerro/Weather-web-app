@@ -5,6 +5,8 @@ from main import app, limiter
 import models
 from database import SessionLocal
 import os
+import main as m
+
 
 limiter.enabled = False     
 PW = "Haslo12345"
@@ -79,8 +81,16 @@ def test_internal_endpoint_requires_service_token():
     assert c.get("/internal/users/sms-targets").status_code == 403
 
 def test_internal_disabled_returns_404(monkeypatch):
-    import main as m
     monkeypatch.setattr(m, "INTERNAL_ENABLED", False)
     path = "/internal/users/sms-targets"
     r = TestClient(m.app).get(path, headers={"X-Service-Token": os.environ["INTERNAL_SERVICE_TOKEN"]})
     assert r.status_code == 404
+
+def test_client_key_ignores_spoofed_xff(monkeypatch):
+    class R:
+        client = type("C", (), {"host": "10.0.0.1"})()
+        headers = {"x-forwarded-for": "6.6.6.6, 203.0.113.7, 130.211.0.1"}
+    monkeypatch.setattr(m, "TRUSTED_PROXY_HOPS", 2)
+    assert m.client_key(R()) == "203.0.113.7"        # podrobiony wpis z lewej jest ignorowany
+    monkeypatch.setattr(m, "TRUSTED_PROXY_HOPS", 0)
+    assert m.client_key(R()) == "10.0.0.1"

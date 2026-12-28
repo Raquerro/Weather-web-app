@@ -40,7 +40,19 @@ SECRET_KEY = os.getenv("SECRET_KEY")
 ALGORITHM  = os.getenv("ALGORITHM", "HS256")
 INTERNAL_SERVICE_TOKEN = os.getenv("INTERNAL_SERVICE_TOKEN")
 
-limiter = Limiter(key_func=get_remote_address)
+TRUSTED_PROXY_HOPS = int(os.getenv("TRUSTED_PROXY_HOPS", "0"))
+LOG_CLIENT_IP = os.getenv("LOG_CLIENT_IP", "false").lower() == "true"
+
+def client_key(request: Request) -> str:
+    peer = request.client.host if request.client else "unknown"
+    xff = [p.strip() for p in request.headers.get("x-forwarded-for", "").split(",") if p.strip()]
+    if LOG_CLIENT_IP:                                   # tylko do diagnostyki
+        print(f"ratelimit-diag peer={peer} xff={xff}", flush=True)
+    if TRUSTED_PROXY_HOPS > 0 and len(xff) >= TRUSTED_PROXY_HOPS:
+        return xff[-TRUSTED_PROXY_HOPS]                 # liczymy od prawej: wpisy dodane przez zaufane proxy
+    return peer
+
+limiter = Limiter(key_func=client_key)
 app.state.limiter = limiter
 
 
